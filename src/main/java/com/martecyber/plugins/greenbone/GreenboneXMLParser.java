@@ -1,5 +1,6 @@
 package com.martecyber.plugins.greenbone;
 
+import com.martecyber.ares.imports.parsers.XmlRawCapture;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.martecyber.ares.imports.ImportParser;
 import com.martecyber.ares.imports.ParseResult;
@@ -59,16 +60,24 @@ public class GreenboneXMLParser implements ImportParser {
         StringBuilder text = new StringBuilder();
 
         GreenboneResult cur = null;
+        // Element depth, to tell a result's own children from those of its notes/overrides.
+        int depth = 0;
+        int resultDepth = 0;
+        XmlRawCapture capture = null;
 
         while (r.hasNext()) {
             int ev = r.next();
+            if (capture != null) capture.accept(r, ev);
             if (ev == XMLStreamConstants.START_ELEMENT) {
+                depth++;
                 String tag = r.getLocalName();
                 text.setLength(0);
 
-                if ("result".equals(tag)) {
+                if ("result".equals(tag) && !inResult) {
+                    capture = new XmlRawCapture(r);
                     cur = new GreenboneResult();
                     inResult = true;
+                    resultDepth = depth;
                 } else if ("nvt".equals(tag) && inResult) {
                     inNvt = true;
                     cur.oid = r.getAttributeValue(null, "oid");
@@ -97,8 +106,12 @@ public class GreenboneXMLParser implements ImportParser {
                 if (inHost && hostDirectText) hostIpBuf.append(r.getText());
                 if (cur != null) text.append(r.getText());
             } else if (ev == XMLStreamConstants.END_ELEMENT) {
+                int closing = depth--;
                 String tag = r.getLocalName();
                 String val = text.toString().trim();
+                if ("creation_time".equals(tag) && cur != null && closing == resultDepth + 1) {
+                    cur.createdAt = val;
+                }
 
                 if ("host".equals(tag) && inResult) {
                     cur.ip = hostIpBuf.toString().trim();
@@ -123,8 +136,12 @@ public class GreenboneXMLParser implements ImportParser {
                     cur.severity = val;
                 } else if ("value".equals(tag) && inResult && !inNvt && cur != null && cur.qod == null) {
                     cur.qod = val;
-                } else if ("result".equals(tag)) {
-                    if (cur != null) emit(cur, result, seen);
+                } else if ("result".equals(tag) && closing == resultDepth) {
+                    if (cur != null) {
+                        cur.element = capture.value();
+                        emit(cur, result, seen);
+                    }
+                    capture = null;
                     cur = null;
                     inResult = false;
                     inNvt = false;
@@ -190,6 +207,9 @@ public class GreenboneXMLParser implements ImportParser {
             raw.put("port", res.port);
             raw.put("solution", res.solution);
             raw.put("tags", res.tags);
+            // The result exactly as GVM reported it: description/output, every reference,
+            // detection details, notes and overrides included.
+            raw.put("result", res.element);
             rawData = MAPPER.writeValueAsString(raw);
         } catch (Exception e) { rawData = "{}"; }
 
@@ -197,8 +217,15 @@ public class GreenboneXMLParser implements ImportParser {
         // ParsedAsset — resolving by hostname here would attach findings to whatever asset a
         // stale/different hostname string happened to resolve to instead of the real host.
         String assetIdentifier = "host-" + res.ip;
-        result.addDetection(new ParsedDetection(title, severity, desc.toString().trim(),
-            assetIdentifier, templateId, rawData));
+        ParsedDetection detection = new ParsedDetection(title, severity, desc.toString().trim(),
+            assetIdentifier, templateId, rawData);
+        // The same NVT can fire on several ports of one host: each is its own detection.
+        if (port != null && port > 0) {
+            String proto = protocol.trim().toLowerCase();
+            detection.detectedOnService(res.ip + ":" + port + "/" + proto, port, proto);
+        }
+        detection.setLastSeen(ScannerParserUtils.parseTimestamp(res.createdAt));
+        result.addDetection(detection);
     }
 
     /** Pipe-delimited "key=value|key=value..." tag encoding used by GVM NVTs. */
@@ -226,6 +253,8 @@ public class GreenboneXMLParser implements ImportParser {
         String oid;
         String family;
         String solution;
+        String createdAt;
+        Object element;
         Map<String, String> tags = Map.of();
         List<String> cves = new ArrayList<>();
     }

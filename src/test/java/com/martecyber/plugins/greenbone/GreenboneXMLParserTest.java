@@ -128,17 +128,22 @@ class GreenboneXMLParserTest {
     }
 
     @Test
-    void onlyCveTypedRefsAreCollectedIntoRawData() throws Exception {
+    void theCveListHoldsOnlyCvesWhileTheFullResultKeepsEveryReference() throws Exception {
         ParsedDetection d = parse(XML).getDetections().stream()
             .filter(x -> x.getSourceTemplateId().contains("103682")).findFirst().orElseThrow();
-        assertTrue(d.getRawData().contains("CVE-2024-1111"));
-        assertFalse(d.getRawData().contains("http://example.com/advisory"));
+        var raw = new com.fasterxml.jackson.databind.ObjectMapper().readTree(d.getRawData());
+        assertTrue(raw.path("cve").toString().contains("CVE-2024-1111"));
+        assertFalse(raw.path("cve").toString().contains("http://example.com/advisory"));
+        assertTrue(raw.path("result").toString().contains("http://example.com/advisory"));
     }
 
     @Test
     void detectionAssetIdentifierUsesTheSharedHostIpConventionForCrossImportDedup() throws Exception {
         ParsedDetection d = parse(XML).getDetections().get(0);
-        assertEquals("host-10.0.0.1", d.getAssetIdentifier());
+        assertEquals("10.0.0.1:443/tcp", d.getAssetIdentifier());
+        assertEquals("host-10.0.0.1", d.getIdentityAssetIdentifier());
+        assertEquals("host-10.0.0.1", d.getAffectsIdentifier());
+        assertEquals("port:443/tcp", d.getDedupDiscriminator());
     }
 
     @Test
@@ -171,5 +176,32 @@ class GreenboneXMLParserTest {
             </results></report>
             """;
         assertEquals("greenbone-weird-finding", parse(xml).getDetections().get(0).getSourceTemplateId());
+    }
+
+    @Test
+    void lastDetectionDateIsTheResultsOwnCreationTimeNotItsNotes() throws Exception {
+        String xml = "<report><results><result id=\"r\"><name>N</name><host>10.0.0.1</host><port>443/tcp</port>"
+            + "<nvt oid=\"1.2\"><name>N</name></nvt><notes><note><creation_time>2020-01-01T00:00:00Z</creation_time></note></notes>"
+            + "<creation_time>2026-01-31T10:00:00Z</creation_time></result></results></report>";
+
+        var d = new GreenboneXMLParser().parse(xml.getBytes(java.nio.charset.StandardCharsets.UTF_8)).getDetections().get(0);
+
+        assertEquals(java.time.OffsetDateTime.parse("2026-01-31T10:00:00Z"), d.getLastSeen());
+    }
+
+    @Test
+    void aResultNestedInTheDetectionBlockNeitherReplacesTheOuterOneNorGetsLost() throws Exception {
+        String xml = "<report><results><result id=\"outer\"><name>N</name><host>10.0.0.1</host><port>443/tcp</port>"
+            + "<nvt oid=\"1.2\"><name>N</name></nvt><description>full output</description>"
+            + "<detection><result id=\"inner\"><details><detail><name>product</name><value>x</value></detail></details></result></detection>"
+            + "<severity>5.0</severity></result></results></report>";
+
+        var detections = parse(xml).getDetections();
+
+        assertEquals(1, detections.size());
+        var raw = new com.fasterxml.jackson.databind.ObjectMapper().readTree(detections.get(0).getRawData()).path("result");
+        assertEquals("full output", raw.path("description").asText());
+        assertEquals("inner", raw.path("detection").path("result").path("id").asText());
+        assertEquals("medium", detections.get(0).getSeverity());
     }
 }

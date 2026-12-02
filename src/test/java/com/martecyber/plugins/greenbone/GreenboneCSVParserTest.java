@@ -53,7 +53,7 @@ class GreenboneCSVParserTest {
     }
 
     @Test
-    void emitsHostChainAndServiceAndKeysTheDetectionOnTheIpDerivedHostAsset() throws Exception {
+    void emitsHostChainAndServiceAndIdentifiesTheDetectionByTheIpDerivedHostAsset() throws Exception {
         String csv = HEADER + row("10.0.0.1", "web01.example.com", "443", "tcp", "9.8",
             "Critical RCE", "Summary text", "Insight text", "Patch now", "1.3.6.1.4.1.25623.1.0.1", "CVE-2024-0001");
         ParseResult result = parse(csv);
@@ -62,7 +62,10 @@ class GreenboneCSVParserTest {
         assertTrue(result.getAssets().stream().anyMatch(a -> a.getType().equals(AssetType.SERVICE) && a.getIdentifier().equals("10.0.0.1:443/tcp")));
 
         ParsedDetection d = result.getDetections().get(0);
-        assertEquals("host-10.0.0.1", d.getAssetIdentifier());
+        assertEquals("10.0.0.1:443/tcp", d.getAssetIdentifier());
+        assertEquals("host-10.0.0.1", d.getIdentityAssetIdentifier());
+        assertEquals("host-10.0.0.1", d.getAffectsIdentifier());
+        assertEquals("port:443/tcp", d.getDedupDiscriminator());
         assertEquals("critical", d.getSeverity());
         assertEquals("Critical RCE", d.getTitle());
         assertEquals("greenbone-1.3.6.1.4.1.25623.1.0.1", d.getSourceTemplateId());

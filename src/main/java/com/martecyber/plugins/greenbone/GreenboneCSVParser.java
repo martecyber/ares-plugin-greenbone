@@ -63,10 +63,12 @@ public class GreenboneCSVParser implements ImportParser {
 
             String portStr = get(cols, idx, "port");
             String proto = get(cols, idx, "port protocol");
+            Integer port = null;
+            String serviceId = null;
             if (portStr != null) {
                 try {
-                    int port = Integer.parseInt(portStr.trim());
-                    ScannerParserUtils.emitService(ip, port, proto, null, result, seen);
+                    port = Integer.parseInt(portStr.trim());
+                    serviceId = ScannerParserUtils.emitService(ip, port, proto, null, result, seen);
                 } catch (NumberFormatException ignored) {}
             }
 
@@ -107,8 +109,14 @@ public class GreenboneCSVParser implements ImportParser {
             // ParsedAsset — resolving by hostname here would attach findings to whatever asset a
             // stale/different hostname string happened to resolve to instead of the real host.
             String assetIdentifier = "host-" + ip;
-            result.addDetection(new ParsedDetection(title, severity, desc.toString().trim(),
-                assetIdentifier, templateId, rawData));
+            ParsedDetection detection = new ParsedDetection(title, severity, desc.toString().trim(),
+                assetIdentifier, templateId, rawData);
+            // The same NVT can fire on several ports of one host: each is its own detection.
+            if (serviceId != null && port > 0) {
+                detection.detectedOnService(serviceId, port, proto != null ? proto : "tcp");
+            }
+            detection.setLastSeen(ScannerParserUtils.parseTimestamp(get(cols, idx, "timestamp")));
+            result.addDetection(detection);
         }
         return result;
     }

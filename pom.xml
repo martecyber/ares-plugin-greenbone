@@ -23,7 +23,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <spring-boot.version>3.5.7</spring-boot.version>
         <!-- Must match ares-sdk's own <revision> — see that module's pom.xml. -->
-        <ares-sdk.version>1.0.0</ares-sdk.version>
+        <ares-sdk.version>1.0.0-beta5</ares-sdk.version>
     </properties>
 
     <repositories>
